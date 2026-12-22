@@ -519,11 +519,14 @@ onMounted(async () => {
             <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
               URL Tunnel ExaHome
             </label>
-            <input
+            <UInput
               v-model="configForm.base_url"
               type="url"
+              size="lg"
+              icon="carbon:link"
               placeholder="https://home.eka-dev.cloud"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-[#09090b] border border-white/10 text-sm text-white placeholder-zinc-500 font-mono focus:outline-none focus:border-cyan-500/60"
+              class="w-full"
+              :ui="{ base: 'bg-[#09090b] ring-white/10 text-white placeholder-zinc-500 font-mono focus-visible:ring-cyan-500/60' }"
             />
           </div>
 
@@ -531,22 +534,26 @@ onMounted(async () => {
             <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
               Access Secret (exh_...)
             </label>
-            <div class="relative">
-              <input
-                v-model="configForm.secret"
-                :type="showSecret ? 'text' : 'password'"
-                :placeholder="config?.has_secret ? `Tersimpan: ${config.secret_hint} (kosongkan jika tidak diubah)` : 'exh_...'"
-                class="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-[#09090b] border border-white/10 text-sm text-white placeholder-zinc-500 font-mono focus:outline-none focus:border-cyan-500/60"
-              />
-              <button
-                type="button"
-                @click="showSecret = !showSecret"
-                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
-                aria-label="Toggle secret visibility"
-              >
-                <Icon :name="showSecret ? 'carbon:view-off' : 'carbon:view'" size="16" />
-              </button>
-            </div>
+            <UInput
+              v-model="configForm.secret"
+              :type="showSecret ? 'text' : 'password'"
+              size="lg"
+              icon="carbon:password"
+              :placeholder="config?.has_secret ? `Tersimpan: ${config.secret_hint} (kosongkan jika tidak diubah)` : 'exh_...'"
+              class="w-full"
+              :ui="{ base: 'bg-[#09090b] ring-white/10 text-white placeholder-zinc-500 font-mono focus-visible:ring-cyan-500/60', trailing: 'pe-1' }"
+            >
+              <template #trailing>
+                <UButton
+                  color="neutral"
+                  variant="link"
+                  size="sm"
+                  :icon="showSecret ? 'carbon:view-off' : 'carbon:view'"
+                  :aria-label="showSecret ? 'Sembunyikan secret' : 'Tampilkan secret'"
+                  @click="showSecret = !showSecret"
+                />
+              </template>
+            </UInput>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -554,11 +561,14 @@ onMounted(async () => {
               <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 Label Server
               </label>
-              <input
+              <UInput
                 v-model="configForm.label"
                 type="text"
+                size="lg"
+                icon="carbon:tag"
                 placeholder="Home Server"
-                class="w-full px-3.5 py-2.5 rounded-xl bg-[#09090b] border border-white/10 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-cyan-500/60"
+                class="w-full"
+                :ui="{ base: 'bg-[#09090b] ring-white/10 text-white placeholder-zinc-500 focus-visible:ring-cyan-500/60' }"
               />
             </div>
 
@@ -566,13 +576,16 @@ onMounted(async () => {
               <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 Timeout (ms)
               </label>
-              <input
+              <UInput
                 v-model.number="configForm.timeout_ms"
                 type="number"
-                min="2000"
-                max="30000"
-                step="500"
-                class="w-full px-3.5 py-2.5 rounded-xl bg-[#09090b] border border-white/10 text-sm text-white font-mono focus:outline-none focus:border-cyan-500/60"
+                size="lg"
+                icon="carbon:time"
+                :min="2000"
+                :max="30000"
+                :step="500"
+                class="w-full"
+                :ui="{ base: 'bg-[#09090b] ring-white/10 text-white font-mono focus-visible:ring-cyan-500/60' }"
               />
             </div>
           </div>
@@ -1077,12 +1090,15 @@ onMounted(async () => {
             <option value="RATE_LIMITED">RATE_LIMITED</option>
           </select>
 
-          <input
+          <UInput
             v-model="logSearch"
             @keyup.enter="loadLogs"
             type="text"
+            size="md"
+            icon="carbon:search"
             placeholder="Cari IP / path / secret..."
-            class="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl bg-[#141417] border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-cyan-500/50"
+            class="flex-1 min-w-[200px]"
+            :ui="{ base: 'bg-[#141417] ring-white/10 text-white placeholder-zinc-500 focus-visible:ring-cyan-500/50' }"
           />
 
           <button
