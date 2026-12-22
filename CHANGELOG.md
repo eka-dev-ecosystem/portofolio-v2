@@ -1,3 +1,10 @@
+# [1.23.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.22.0...v1.23.0) (2026-12-22)
+
+
+### Features
+
+* **exahome:** integrate ExaHome smart home control dashboard and encrypted config proxy ([e0beb0d](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/e0beb0dc0b930874938f95a3c7e4dc49573bc7bb))
+
 # [1.22.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.21.0...v1.22.0) (2026-11-15)
 
 
