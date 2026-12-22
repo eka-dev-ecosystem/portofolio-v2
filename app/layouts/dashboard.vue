@@ -48,6 +48,7 @@ const menuItems = [
   { name: 'Tech Radar', icon: 'carbon:radar', href: '/dashboard/tech-radar' },
   { name: 'Projects', icon: 'carbon:folder-open', href: '/dashboard/projects' },
   { name: 'Apps (APK)', icon: 'carbon:application-mobile', href: '/dashboard/apps' },
+  { name: 'ExaHome', icon: 'carbon:home', href: '/dashboard/exahome' },
   { name: 'Work', icon: 'mdi:briefcase', href: '/dashboard/journeys' },
   { name: 'Skills', icon: 'carbon:skill-level', href: '/dashboard/skills' },
   { name: 'Messages', icon: 'carbon:email', href: '/dashboard/messages' },

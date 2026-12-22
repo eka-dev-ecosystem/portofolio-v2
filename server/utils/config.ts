@@ -21,5 +21,8 @@ export function useServerConfig() {
     pgSsl: config.pgSsl,
     databaseUrl: config.databaseUrl,
     resendApiKey: config.resendApiKey,
+    exahomeBaseUrl: config.exahomeBaseUrl,
+    exahomeSecret: config.exahomeSecret,
+    exahomeEncryptionKey: config.exahomeEncryptionKey,
   };
 }

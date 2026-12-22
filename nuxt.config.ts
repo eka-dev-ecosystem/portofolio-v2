@@ -84,6 +84,12 @@ export default defineNuxtConfig({
           url: "/dashboard/tech-radar?source=pwa",
           icons: [{ src: "/pwa-192x192.png", sizes: "192x192" }],
         },
+        {
+          name: "ExaHome Smart Home",
+          short_name: "ExaHome",
+          url: "/dashboard/exahome?source=pwa",
+          icons: [{ src: "/pwa-192x192.png", sizes: "192x192" }],
+        },
       ],
     },
     workbox: {
@@ -347,6 +353,11 @@ export default defineNuxtConfig({
     appleMusicPrivateKey: process.env.NUXT_APPLE_MUSIC_PRIVATE_KEY || process.env.APPLE_MUSIC_PRIVATE_KEY,
     appleMusicUserToken: process.env.NUXT_APPLE_MUSIC_USER_TOKEN || process.env.APPLE_MUSIC_USER_TOKEN,
     appleMusicStorefront: process.env.NUXT_APPLE_MUSIC_STOREFRONT || process.env.APPLE_MUSIC_STOREFRONT || "id",
+
+    // ExaHome Smart Home Integration (Optional fallback if not configured in Dashboard DB)
+    exahomeBaseUrl: process.env.NUXT_EXAHOME_BASE_URL || "",
+    exahomeSecret: process.env.NUXT_EXAHOME_SECRET || "",
+    exahomeEncryptionKey: process.env.NUXT_EXAHOME_ENCRYPTION_KEY || "",
 
     public: {
       appleClientId:
