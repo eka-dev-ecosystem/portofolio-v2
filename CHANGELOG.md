@@ -1,3 +1,10 @@
+## [1.23.1](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.23.0...v1.23.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **exahome:** use native Nuxt UI UInput with leading/trailing icons instead of manual absolute positioning ([9d89e01](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/9d89e017f01208c9cbff549f4ea0747b76f057ea))
+
 # [1.23.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.22.0...v1.23.0) (2026-12-22)
 
 
