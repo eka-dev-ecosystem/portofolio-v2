@@ -1,3 +1,10 @@
+# [1.25.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.24.0...v1.25.0) (2026-12-23)
+
+
+### Features
+
+* **exahome:** enforce conditional button disable guards in remote grid ([ad08b04](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/ad08b046cb10b8fca8343bec03d40b387bc275f5))
+
 # [1.24.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.23.1...v1.24.0) (2026-12-23)
 
 
