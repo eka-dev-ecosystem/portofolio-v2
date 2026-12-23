@@ -1,3 +1,10 @@
+## [1.25.1](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.25.0...v1.25.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **exahome:** strip power/ac keys from sync values to prevent stale overwrite ([cd64af1](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/cd64af1c8e0de3e701df6471dc25b5abfc4aa650))
+
 # [1.25.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.24.0...v1.25.0) (2026-12-23)
 
 
