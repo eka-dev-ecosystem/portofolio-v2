@@ -1,3 +1,10 @@
+# [1.27.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.26.1...v1.27.0) (2026-12-23)
+
+
+### Features
+
+* **exahome:** support universal signal modes, per-state slot bounds, and multi-brand AC ([e0e058b](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/e0e058b84179346501fc8e6ddb5079b699547460))
+
 ## [1.26.1](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.26.0...v1.26.1) (2026-12-23)
 
 
