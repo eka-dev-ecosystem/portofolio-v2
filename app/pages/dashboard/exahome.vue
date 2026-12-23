@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useExaHome } from '~/composables/useExaHome'
 import { useToastCustom } from '~/composables/useToastCustom'
 import type {
   ExaHomeAccessLog,
+  ExaHomeAcState,
   ExaHomeAuthStatus,
   ExaHomeButtonColor,
+  ExaHomeButtonStateType,
   ExaHomeConfigStatus,
   ExaHomeConnectionTest,
   ExaHomeDevice,
   ExaHomeHealth,
   ExaHomeHomeState,
+  ExaHomeLayoutSection,
   ExaHomeLogStats,
   ExaHomeRemote,
   ExaHomeRemoteButton,
@@ -40,7 +43,26 @@ const health = ref<ExaHomeHealth | null>(null)
 const auth = ref<ExaHomeAuthStatus | null>(null)
 const state = ref<ExaHomeHomeState | null>(null)
 const isReachable = ref(false)
+const liveConnected = ref(false)
 const connectionError = ref('')
+let unsubscribeSse: (() => void) | null = null
+
+const editLayoutMode = ref(false)
+const dragSection = ref<ExaHomeLayoutSection | null>(null)
+const dragBtnId = ref<string | null>(null)
+
+const showSyncPanel = ref(false)
+const syncPower = ref<'' | 'ON' | 'OFF'>('')
+const syncValues = ref<Record<string, string>>({})
+const syncAc = reactive<ExaHomeAcState>({ temp: 25, mode: 'cool', fan: 'auto' })
+
+const DEFAULT_LAYOUT: ExaHomeLayoutSection[] = ['status', 'ac', 'buttons', 'history']
+const SECTION_LABELS: Record<ExaHomeLayoutSection, string> = {
+  status: 'Status Real & Indikator',
+  ac: 'Smart AC Thermostat',
+  buttons: 'Grid Tombol Remote',
+  history: 'Riwayat Terakhir',
+}
 
 const configForm = reactive({
   base_url: '',
@@ -370,6 +392,241 @@ const handleSyncUiState = async (power: 'ON' | 'OFF') => {
   }
 }
 
+interface TrackedIndicator {
+  key: string
+  label: string
+  icon: string
+  type: ExaHomeButtonStateType
+  value: string
+  defaultValue: string
+  options: string[]
+  unit: string
+}
+
+const getRemoteLayout = (rem: ExaHomeRemote): ExaHomeLayoutSection[] => {
+  const out: ExaHomeLayoutSection[] = []
+  for (const s of rem.layout || []) {
+    if (DEFAULT_LAYOUT.includes(s) && !out.includes(s)) out.push(s)
+  }
+  for (const s of DEFAULT_LAYOUT) {
+    if (!out.includes(s)) out.push(s)
+  }
+  return out
+}
+
+const getTrackedIndicators = (rem: ExaHomeRemote): TrackedIndicator[] => {
+  const map = new Map<string, TrackedIndicator>()
+  const vals = rem.state?.values || {}
+  for (const b of rem.buttons || []) {
+    const stype = b.state_type || 'none'
+    if (stype === 'none' || !b.state_key) continue
+    const existing = map.get(b.state_key)
+    if (!existing) {
+      const rawVal =
+        b.state_key === 'power'
+          ? rem.state?.power || vals.power || b.state_default || 'OFF'
+          : b.state_key === 'temp' && rem.ac_protocol === 'midea' && rem.state?.ac?.temp
+            ? String(rem.state.ac.temp)
+            : vals[b.state_key] ?? b.state_default ?? ''
+      map.set(b.state_key, {
+        key: b.state_key,
+        label: b.state_label || b.label,
+        icon: b.icon || '',
+        type: stype,
+        value: rawVal,
+        defaultValue: b.state_default || '',
+        options: stype === 'value' && b.state_value ? [b.state_value] : [...(b.state_options || [])],
+        unit: b.state_unit || '',
+      })
+    } else if (stype === 'value' && b.state_value && !existing.options.includes(b.state_value)) {
+      existing.options.push(b.state_value)
+    } else if (stype === 'cycle' && b.state_options?.length) {
+      for (const opt of b.state_options) {
+        if (!existing.options.includes(opt)) existing.options.push(opt)
+      }
+    }
+  }
+  return Array.from(map.values()).filter(
+    (ind) => ind.key !== 'power' && !(rem.ac_protocol === 'midea' && ['temp', 'mode', 'fan'].includes(ind.key))
+  )
+}
+
+const getButtonBadge = (rem: ExaHomeRemote, b: ExaHomeRemoteButton): { text: string; active: boolean } | null => {
+  const stype = b.state_type || 'none'
+  if (stype === 'none' || !b.state_key) return null
+  const vals = rem.state?.values || {}
+  const raw =
+    b.state_key === 'power'
+      ? rem.state?.power || vals.power || b.state_default || 'OFF'
+      : vals[b.state_key] ?? b.state_default ?? ''
+  if (stype === 'value') {
+    const match = Boolean(b.state_value && raw.toLowerCase() === b.state_value.toLowerCase())
+    return match ? { text: 'AKTIF', active: true } : null
+  }
+  if (stype === 'toggle') {
+    const active = raw.toUpperCase() === 'ON' || raw.toLowerCase() === 'play'
+    return { text: raw || 'OFF', active }
+  }
+  if (stype === 'step') {
+    const num = raw || b.state_default || String(b.state_min ?? 0)
+    return { text: `${num}${b.state_unit || ''}`, active: false }
+  }
+  return raw ? { text: raw, active: raw.toUpperCase() !== 'OFF' } : null
+}
+
+const colorDotHex = (val: string): string | null => {
+  const map: Record<string, string> = {
+    merah: '#ef4444',
+    red: '#ef4444',
+    hijau: '#22c55e',
+    green: '#22c55e',
+    biru: '#3b82f6',
+    blue: '#3b82f6',
+    ungu: '#a855f7',
+    purple: '#a855f7',
+    kuning: '#eab308',
+    warm: '#f59e0b',
+    cool: '#38bdf8',
+    cyan: '#06b6d4',
+    putih: '#f8fafc',
+  }
+  return map[val.trim().toLowerCase()] || null
+}
+
+const openSyncPanel = () => {
+  if (!selectedRemote.value) return
+  const rem = selectedRemote.value
+  const initVals: Record<string, string> = { ...(rem.state?.values || {}) }
+  for (const ind of getTrackedIndicators(rem)) {
+    if (initVals[ind.key] === undefined) initVals[ind.key] = ind.value || ind.defaultValue || ''
+  }
+  syncPower.value = rem.state?.power || ''
+  syncValues.value = initVals
+  syncAc.temp = currentAcTemp.value
+  syncAc.mode = currentAcMode.value
+  syncAc.fan = currentAcFan.value
+  showSyncPanel.value = !showSyncPanel.value
+}
+
+const saveFullSync = async () => {
+  if (!selectedRemote.value) return
+  syncBusy.value = true
+  try {
+    await exahome.syncRemoteState({
+      remote_id: selectedRemote.value.id,
+      power: syncPower.value,
+      values: syncValues.value,
+      ac: selectedRemote.value.ac_protocol === 'midea' ? { ...syncAc } : undefined,
+    })
+    showSyncPanel.value = false
+    toast.showSuccessToast('Status Real Tersinkron', 'Semua perangkat langsung terupdate via Live Sync.')
+    await loadState(true)
+  } catch (err: any) {
+    toast.showErrorToast('Sync gagal', getErrorMessage(err, 'Gagal menyimpan status real.'))
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+const handleResetDefaults = async () => {
+  if (!selectedRemote.value) return
+  syncBusy.value = true
+  try {
+    await exahome.syncRemoteState({
+      remote_id: selectedRemote.value.id,
+      reset_defaults: true,
+    })
+    showSyncPanel.value = false
+    toast.showInfoToast('Reset Default', 'Semua indikator dikembalikan ke nilai default tombol.')
+    await loadState(true)
+  } catch (err: any) {
+    toast.showErrorToast('Gagal reset', getErrorMessage(err, 'Tidak dapat mereset ke default.'))
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+const reorderArr = <T,>(arr: T[], from: number, to: number): T[] => {
+  const copy = [...arr]
+  if (from < 0 || to < 0 || from >= copy.length || to >= copy.length || from === to) return copy
+  const [item] = copy.splice(from, 1)
+  copy.splice(to, 0, item!)
+  return copy
+}
+
+const persistLayout = async (nextLayout: ExaHomeLayoutSection[], nextBtnOrder?: string[]) => {
+  if (!selectedRemote.value) return
+  try {
+    await exahome.updateLayout({
+      remote_id: selectedRemote.value.id,
+      layout: nextLayout,
+      button_order: nextBtnOrder,
+    })
+    toast.showSuccessToast('Layout Tersimpan', 'Urutan langsung tersinkron ke semua perangkat.')
+    await loadState(true)
+  } catch (err: any) {
+    toast.showErrorToast('Gagal simpan layout', getErrorMessage(err, 'Tidak dapat mengubah layout.'))
+  }
+}
+
+const onDropSection = async (target: ExaHomeLayoutSection) => {
+  if (!selectedRemote.value || !dragSection.value || dragSection.value === target) {
+    dragSection.value = null
+    return
+  }
+  const cur = getRemoteLayout(selectedRemote.value)
+  const next = reorderArr(cur, cur.indexOf(dragSection.value), cur.indexOf(target))
+  dragSection.value = null
+  await persistLayout(next)
+}
+
+const moveSection = async (sec: ExaHomeLayoutSection, delta: -1 | 1) => {
+  if (!selectedRemote.value) return
+  const cur = getRemoteLayout(selectedRemote.value)
+  const idx = cur.indexOf(sec)
+  await persistLayout(reorderArr(cur, idx, idx + delta))
+}
+
+const onDropButton = async (targetId: string) => {
+  if (!selectedRemote.value || !dragBtnId.value || dragBtnId.value === targetId) {
+    dragBtnId.value = null
+    return
+  }
+  const ids = selectedRemote.value.buttons.map((b) => b.id)
+  const next = reorderArr(ids, ids.indexOf(dragBtnId.value), ids.indexOf(targetId))
+  dragBtnId.value = null
+  await persistLayout(getRemoteLayout(selectedRemote.value), next)
+}
+
+const ensureRealtime = () => {
+  if (unsubscribeSse) {
+    unsubscribeSse()
+    unsubscribeSse = null
+  }
+  if (!isConfigured.value) return
+  unsubscribeSse = exahome.subscribeEvents({
+    onEvent: (ev) => {
+      state.value = ev.state
+      isReachable.value = true
+      if (ev.state?.remotes?.length && !ev.state.remotes.some((r) => r.id === selectedRemoteId.value)) {
+        selectedRemoteId.value = ev.state.remotes[0]!.id
+      }
+    },
+    onStatus: (connected) => {
+      liveConnected.value = connected
+    },
+  })
+}
+
+watch(isConfigured, (val) => {
+  if (val) ensureRealtime()
+  else {
+    unsubscribeSse?.()
+    unsubscribeSse = null
+    liveConnected.value = false
+  }
+})
+
 const handleTestDevice = async (dev: ExaHomeDevice) => {
   testingDeviceId.value = dev.id
   try {
@@ -400,6 +657,12 @@ const handleTestDevice = async (dev: ExaHomeDevice) => {
 
 onMounted(async () => {
   await loadState(false)
+  if (isConfigured.value) ensureRealtime()
+})
+
+onBeforeUnmount(() => {
+  unsubscribeSse?.()
+  unsubscribeSse = null
 })
 </script>
 
@@ -429,6 +692,14 @@ onMounted(async () => {
             class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30"
           >
             Belum Dikonfigurasi
+          </span>
+
+          <span
+            v-if="liveConnected"
+            class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            Live Sync
           </span>
 
           <span
@@ -778,231 +1049,445 @@ onMounted(async () => {
           </div>
 
           <template v-if="selectedRemote">
-            <!-- Status Strip -->
-            <div class="bg-[#141417] border border-white/10 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div class="w-11 h-11 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-2xl shrink-0">
-                  {{ selectedRemote.icon || '🎛️' }}
-                </div>
-                <div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <h2 class="text-base font-bold text-white">{{ selectedRemote.name }}</h2>
-                    <span
-                      v-if="selectedRemote.state?.power"
-                      class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border"
-                      :class="selectedRemote.state.power === 'ON'
-                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                        : 'bg-zinc-700/40 text-zinc-300 border-white/10'"
-                    >
-                      {{ selectedRemote.state.power }}
-                    </span>
-                    <span
-                      v-if="selectedRemote.state?.mode"
-                      class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/25"
-                    >
-                      {{ selectedRemote.state.mode }}
-                    </span>
-                  </div>
-                  <p class="text-xs text-zinc-400 mt-0.5">
-                    Terakhir: {{ selectedRemote.state?.last_label || 'Belum ada aksi' }}
-                    <span v-if="selectedRemote.state?.updated_at" class="text-zinc-500">
-                      • {{ formatTime(selectedRemote.state.updated_at) }}
-                    </span>
-                  </p>
-                </div>
+            <!-- Remote Toolbar -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <span class="text-xl">{{ selectedRemote.icon || '🎛️' }}</span>
+                <h2 class="text-lg font-bold text-white">{{ selectedRemote.name }}</h2>
               </div>
-
-              <div class="flex items-center gap-2 shrink-0">
+              <div class="flex flex-wrap items-center gap-2">
                 <button
-                  @click="handleSyncUiState('ON')"
-                  :disabled="syncBusy"
-                  class="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-emerald-500/15 border border-white/10 text-[11px] font-mono text-zinc-300 hover:text-emerald-300 cursor-pointer disabled:opacity-50"
-                  title="Sinkron status UI ke ON tanpa kirim IR"
+                  @click="editLayoutMode = !editLayoutMode"
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all"
+                  :class="editLayoutMode
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'"
                 >
-                  Sync ON
+                  <Icon name="carbon:draggable" size="14" />
+                  <span>{{ editLayoutMode ? 'Selesai Atur Layout' : 'Atur Layout' }}</span>
                 </button>
                 <button
-                  @click="handleSyncUiState('OFF')"
-                  :disabled="syncBusy"
-                  class="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-rose-500/15 border border-white/10 text-[11px] font-mono text-zinc-300 hover:text-rose-300 cursor-pointer disabled:opacity-50"
-                  title="Sinkron status UI ke OFF tanpa kirim IR"
+                  @click="openSyncPanel"
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-zinc-200 cursor-pointer"
                 >
-                  Sync OFF
+                  <Icon name="carbon:sync-settings" size="14" />
+                  <span>Sync Real</span>
                 </button>
               </div>
             </div>
 
-            <!-- Smart Midea AC Thermostat Card -->
+            <!-- Inline Dynamic Sync Real Panel -->
             <div
-              v-if="selectedRemote.ac_protocol === 'midea'"
-              class="bg-[#141417] border border-cyan-500/25 rounded-2xl p-5 sm:p-6 space-y-5"
+              v-if="showSyncPanel"
+              class="bg-[#141417] border border-cyan-500/35 rounded-2xl p-5 space-y-4"
             >
-              <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div class="flex items-center gap-2">
-                    <Icon name="carbon:temperature-celsius" size="20" class="text-cyan-400" />
-                    <h3 class="text-base font-bold text-white">Smart Midea AC Controller</h3>
-                  </div>
-                  <p class="text-xs text-zinc-400 mt-0.5">Protokol 48-bit presisi ±1°C (17°C – 30°C)</p>
+                  <h3 class="text-sm font-bold text-white">Koreksi Status Real (Tanpa Kirim IR)</h3>
+                  <p class="text-xs text-zinc-400">Perubahan langsung disiarkan real-time ke PC, Mac, &amp; HP lain.</p>
                 </div>
-
-                <div class="flex items-center gap-2">
-                  <button
-                    @click="sendAcCommand({ power: true })"
-                    :disabled="acBusy"
-                    class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
-                    :class="isAcOn
-                      ? 'bg-emerald-500 text-zinc-950'
-                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'"
-                  >
-                    <Icon :name="acBusy ? 'carbon:renew' : 'carbon:power'" size="14" :class="{ 'animate-spin': acBusy }" />
-                    <span>ON</span>
-                  </button>
-                  <button
-                    @click="sendAcCommand({ power: false })"
-                    :disabled="acBusy"
-                    class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    <Icon name="carbon:power" size="14" />
-                    <span>OFF</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-center">
-                <!-- Temp Stepper -->
-                <div class="bg-[#09090b] border border-white/10 rounded-2xl p-5 flex items-center justify-between gap-4">
-                  <button
-                    @click="sendAcCommand({ power: true, temp: currentAcTemp - 1 })"
-                    :disabled="acBusy || currentAcTemp <= 17"
-                    class="w-12 h-12 rounded-xl bg-white/5 hover:bg-cyan-500/20 border border-white/10 flex items-center justify-center text-white text-xl font-bold cursor-pointer disabled:opacity-40"
-                    aria-label="Turunkan suhu"
-                  >
-                    −
-                  </button>
-                  <div class="text-center">
-                    <p class="text-4xl font-black font-mono text-white tracking-tight">
-                      {{ currentAcTemp }}°<span class="text-xl text-cyan-400">C</span>
-                    </p>
-                    <p class="text-[11px] font-mono uppercase text-zinc-400 mt-1">
-                      {{ currentAcMode }} • Fan {{ currentAcFan }}
-                    </p>
-                  </div>
-                  <button
-                    @click="sendAcCommand({ power: true, temp: currentAcTemp + 1 })"
-                    :disabled="acBusy || currentAcTemp >= 30"
-                    class="w-12 h-12 rounded-xl bg-white/5 hover:bg-cyan-500/20 border border-white/10 flex items-center justify-center text-white text-xl font-bold cursor-pointer disabled:opacity-40"
-                    aria-label="Naikkan suhu"
-                  >
-                    +
-                  </button>
-                </div>
-
-                <!-- Modes -->
-                <div class="space-y-2">
-                  <p class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Mode</p>
-                  <div class="grid grid-cols-2 gap-2">
-                    <button
-                      v-for="m in acModes"
-                      :key="m.key"
-                      @click="sendAcCommand({ power: true, mode: m.key })"
-                      :disabled="acBusy"
-                      class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
-                      :class="currentAcMode === m.key && isAcOn
-                        ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
-                        : 'bg-[#09090b] border-white/10 text-zinc-300 hover:border-white/25'"
-                    >
-                      <Icon :name="m.icon" size="15" />
-                      <span>{{ m.label }}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Fan Speed -->
-                <div class="space-y-2">
-                  <p class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Fan Speed</p>
-                  <div class="grid grid-cols-2 gap-2">
-                    <button
-                      v-for="f in acFans"
-                      :key="f.key"
-                      @click="sendAcCommand({ power: true, fan: f.key })"
-                      :disabled="acBusy"
-                      class="px-3 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
-                      :class="currentAcFan === f.key && isAcOn
-                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                        : 'bg-[#09090b] border-white/10 text-zinc-300 hover:border-white/25'"
-                    >
-                      {{ f.label }}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Custom Buttons Grid -->
-            <div class="space-y-3">
-              <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <Icon name="carbon:grid" size="16" class="text-zinc-400" />
-                <span>Tombol Remote ({{ selectedRemote.buttons?.length || 0 }})</span>
-              </h3>
-
-              <div
-                v-if="!selectedRemote.buttons?.length"
-                class="bg-[#141417] border border-white/10 rounded-2xl p-8 text-center text-xs text-zinc-400"
-              >
-                Belum ada tombol tersimpan pada remote ini.
-              </div>
-
-              <div v-else class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 <button
-                  v-for="btn in selectedRemote.buttons"
-                  :key="btn.id"
-                  @click="handlePressButton(btn)"
-                  :disabled="Boolean(pressingButtonId)"
-                  class="relative p-4 rounded-2xl border text-left transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60 flex flex-col justify-between gap-3 min-h-[100px]"
-                  :class="[
-                    buttonColorClasses(btn.color),
-                    selectedRemote.state?.last_button_id === btn.id ? 'ring-1 ring-cyan-400/60' : '',
-                  ]"
+                  @click="showSyncPanel = false"
+                  class="text-zinc-400 hover:text-white cursor-pointer"
                 >
-                  <div class="flex items-start justify-between gap-2">
-                    <span class="text-2xl leading-none">{{ btn.icon || '🔘' }}</span>
-                    <span
-                      class="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border"
-                      :class="kindBadgeClass(btn.kind)"
+                  <Icon name="carbon:close" size="18" />
+                </button>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="space-y-2">
+                  <p class="text-[11px] font-mono uppercase text-zinc-400">Power Utama</p>
+                  <div class="flex gap-2">
+                    <button
+                      v-for="p in (['ON', 'OFF'] as const)"
+                      :key="p"
+                      type="button"
+                      @click="syncPower = p"
+                      class="flex-1 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer"
+                      :class="syncPower === p
+                        ? p === 'ON'
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                          : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                        : 'bg-[#09090b] border-white/10 text-zinc-400'"
                     >
-                      {{ btn.kind }}
-                    </span>
+                      {{ p }}
+                    </button>
                   </div>
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-sm font-bold leading-snug truncate">{{ btn.label }}</span>
-                    <Icon
-                      v-if="pressingButtonId === btn.id"
-                      name="carbon:renew"
-                      size="14"
-                      class="animate-spin shrink-0 text-cyan-300"
+                </div>
+
+                <div v-if="selectedRemote.ac_protocol === 'midea'" class="space-y-2">
+                  <p class="text-[11px] font-mono uppercase text-zinc-400">AC Real ({{ syncAc.temp }}°C • {{ syncAc.mode }} • {{ syncAc.fan }})</p>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      @click="syncAc.temp = Math.max(17, syncAc.temp - 1)"
+                      class="w-9 h-9 rounded-lg bg-[#09090b] border border-white/10 text-white font-bold cursor-pointer"
+                    >−</button>
+                    <span class="font-mono font-bold text-white w-12 text-center">{{ syncAc.temp }}°C</span>
+                    <button
+                      type="button"
+                      @click="syncAc.temp = Math.min(30, syncAc.temp + 1)"
+                      class="w-9 h-9 rounded-lg bg-[#09090b] border border-white/10 text-white font-bold cursor-pointer"
+                    >+</button>
+                    <select
+                      v-model="syncAc.mode"
+                      class="px-2 py-2 rounded-lg bg-[#09090b] border border-white/10 text-xs text-white"
+                    >
+                      <option v-for="m in acModes" :key="m.key" :value="m.key">{{ m.label }}</option>
+                    </select>
+                    <select
+                      v-model="syncAc.fan"
+                      class="px-2 py-2 rounded-lg bg-[#09090b] border border-white/10 text-xs text-white"
+                    >
+                      <option v-for="f in acFans" :key="f.key" :value="f.key">{{ f.label }}</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="getTrackedIndicators(selectedRemote).length" class="space-y-2.5 pt-2 border-t border-white/10">
+                <p class="text-[11px] font-mono uppercase text-zinc-400">Status Real Tiap Tombol</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div
+                    v-for="ind in getTrackedIndicators(selectedRemote)"
+                    :key="ind.key"
+                    class="bg-[#09090b] border border-white/10 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <span class="text-xs font-semibold text-zinc-200">
+                      {{ ind.icon ? `${ind.icon} ` : '' }}{{ ind.label }}
+                    </span>
+
+                    <div v-if="ind.type === 'toggle'" class="flex gap-1">
+                      <button
+                        v-for="opt in ['ON', 'OFF']"
+                        :key="opt"
+                        type="button"
+                        @click="syncValues[ind.key] = opt"
+                        class="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border cursor-pointer"
+                        :class="(syncValues[ind.key] || ind.defaultValue || 'OFF').toUpperCase() === opt
+                          ? opt === 'ON'
+                            ? 'bg-emerald-500 text-zinc-950 border-emerald-400'
+                            : 'bg-zinc-600 text-white border-zinc-500'
+                          : 'border-white/10 text-zinc-400'"
+                      >{{ opt }}</button>
+                    </div>
+
+                    <div v-else-if="ind.options.length" class="flex flex-wrap justify-end gap-1">
+                      <button
+                        v-for="opt in ind.options"
+                        :key="opt"
+                        type="button"
+                        @click="syncValues[ind.key] = opt"
+                        class="px-2 py-0.5 rounded-full text-[10px] font-mono border cursor-pointer"
+                        :class="(syncValues[ind.key] || ind.defaultValue || '').toLowerCase() === opt.toLowerCase()
+                          ? 'bg-cyan-500 text-zinc-950 border-cyan-400 font-bold'
+                          : 'border-white/10 text-zinc-400'"
+                      >{{ opt }}</button>
+                    </div>
+
+                    <input
+                      v-else
+                      v-model="syncValues[ind.key]"
+                      type="text"
+                      class="w-20 px-2 py-1 rounded-lg bg-[#141417] border border-white/10 text-xs font-mono text-white text-right"
                     />
                   </div>
-                </button>
+                </div>
               </div>
-            </div>
 
-            <!-- Recent History -->
-            <div v-if="selectedRemote.state?.history?.length" class="bg-[#141417] border border-white/10 rounded-2xl p-4 space-y-2.5">
-              <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Riwayat Terakhir</p>
-              <div class="flex flex-wrap gap-2">
-                <div
-                  v-for="(h, idx) in selectedRemote.state.history.slice(0, 8)"
-                  :key="idx"
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#09090b] border border-white/10 text-[11px] font-mono text-zinc-300"
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  @click="handleResetDefaults"
+                  :disabled="syncBusy"
+                  class="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  <span>{{ h.icon || '•' }}</span>
-                  <span>{{ h.label }}</span>
-                  <span v-if="h.source === 'sync'" class="text-amber-400">(sync)</span>
-                  <span class="text-zinc-500">{{ formatTime(h.at) }}</span>
+                  Reset ke Default
+                </button>
+                <div class="flex gap-2">
+                  <button
+                    type="button"
+                    @click="handleSyncUiState('OFF')"
+                    :disabled="syncBusy"
+                    class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/15 border border-white/10 text-xs font-mono text-zinc-300 cursor-pointer"
+                  >Quick OFF</button>
+                  <button
+                    type="button"
+                    @click="saveFullSync"
+                    :disabled="syncBusy"
+                    class="px-4 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-zinc-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >Simpan &amp; Siarkan</button>
                 </div>
               </div>
             </div>
+
+            <!-- Modular Drag & Drop Sections -->
+            <template v-for="(sec, secIdx) in getRemoteLayout(selectedRemote)" :key="sec">
+              <div
+                v-if="(sec !== 'ac' || selectedRemote.ac_protocol === 'midea') && (sec !== 'history' || selectedRemote.state?.history?.length)"
+                :draggable="editLayoutMode"
+                @dragstart="dragSection = sec"
+                @dragover.prevent="editLayoutMode && undefined"
+                @drop.prevent="onDropSection(sec)"
+                class="space-y-2 rounded-2xl transition-all"
+                :class="[
+                  editLayoutMode ? 'p-3 border border-dashed border-cyan-500/40 bg-cyan-500/[0.03]' : '',
+                  dragSection === sec ? 'opacity-50' : '',
+                ]"
+              >
+                <div v-if="editLayoutMode" class="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-cyan-300">
+                  <span class="flex items-center gap-1.5 cursor-grab">
+                    <Icon name="carbon:draggable" size="14" />
+                    {{ SECTION_LABELS[sec] }}
+                  </span>
+                  <div class="flex gap-1">
+                    <button
+                      type="button"
+                      :disabled="secIdx === 0"
+                      @click="moveSection(sec, -1)"
+                      class="p-1 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                    ><Icon name="carbon:arrow-up" size="12" /></button>
+                    <button
+                      type="button"
+                      :disabled="secIdx === getRemoteLayout(selectedRemote).length - 1"
+                      @click="moveSection(sec, 1)"
+                      class="p-1 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                    ><Icon name="carbon:arrow-down" size="12" /></button>
+                  </div>
+                </div>
+
+                <!-- SECTION: STATUS REAL & INDIKATOR -->
+                <div v-if="sec === 'status'" class="bg-[#141417] border border-white/10 rounded-2xl p-4 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span
+                        class="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full border"
+                        :class="selectedRemote.state?.power === 'ON'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-zinc-700/40 text-zinc-300 border-white/10'"
+                      >
+                        Power: {{ selectedRemote.state?.power || 'OFF' }}
+                      </span>
+                      <span
+                        v-if="selectedRemote.ac_protocol === 'midea'"
+                        class="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/25"
+                      >
+                        {{ currentAcTemp }}°C • {{ currentAcMode.toUpperCase() }} • Fan {{ currentAcFan }}
+                      </span>
+                      <span class="text-xs text-zinc-400">
+                        Terakhir: {{ selectedRemote.state?.last_label || 'Belum ada aksi' }}
+                        <span v-if="selectedRemote.state?.updated_at" class="text-zinc-500">
+                          • {{ formatTime(selectedRemote.state.updated_at) }}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div v-if="getTrackedIndicators(selectedRemote).length" class="flex flex-wrap gap-2 pt-2 border-t border-white/10">
+                    <button
+                      v-for="ind in getTrackedIndicators(selectedRemote)"
+                      :key="ind.key"
+                      type="button"
+                      @click="openSyncPanel"
+                      class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer transition"
+                      :class="(ind.type === 'toggle'
+                        ? ind.value.toUpperCase() === 'ON' || ind.value.toLowerCase() === 'play'
+                        : Boolean(ind.value && ind.value.toUpperCase() !== 'OFF'))
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                        : 'bg-[#09090b] text-zinc-400 border-white/10'"
+                    >
+                      <span
+                        v-if="ind.key === 'color' && colorDotHex(ind.value)"
+                        class="w-2.5 h-2.5 rounded-full border border-white/40"
+                        :style="{ backgroundColor: colorDotHex(ind.value)! }"
+                      />
+                      <span v-else-if="ind.icon">{{ ind.icon }}</span>
+                      <span>{{ ind.label }}:</span>
+                      <span class="font-mono font-bold">{{ ind.value || ind.defaultValue || '-' }}{{ ind.value && ind.unit ? ind.unit : '' }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- SECTION: SMART MIDEA AC -->
+                <div
+                  v-else-if="sec === 'ac'"
+                  class="bg-[#141417] border border-cyan-500/25 rounded-2xl p-5 sm:p-6 space-y-5"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <Icon name="carbon:temperature-celsius" size="20" class="text-cyan-400" />
+                        <h3 class="text-base font-bold text-white">Smart Midea AC Controller</h3>
+                      </div>
+                      <p class="text-xs text-zinc-400 mt-0.5">Protokol 48-bit presisi ±1°C (17°C – 30°C)</p>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                      <button
+                        @click="sendAcCommand({ power: true })"
+                        :disabled="acBusy"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                        :class="isAcOn
+                          ? 'bg-emerald-500 text-zinc-950'
+                          : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'"
+                      >
+                        <Icon :name="acBusy ? 'carbon:renew' : 'carbon:power'" size="14" :class="{ 'animate-spin': acBusy }" />
+                        <span>ON</span>
+                      </button>
+                      <button
+                        @click="sendAcCommand({ power: false })"
+                        :disabled="acBusy"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <Icon name="carbon:power" size="14" />
+                        <span>OFF</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-center">
+                    <div class="bg-[#09090b] border border-white/10 rounded-2xl p-5 flex items-center justify-between gap-4">
+                      <button
+                        @click="sendAcCommand({ power: true, temp: currentAcTemp - 1 })"
+                        :disabled="acBusy || currentAcTemp <= 17"
+                        class="w-12 h-12 rounded-xl bg-white/5 hover:bg-cyan-500/20 border border-white/10 flex items-center justify-center text-white text-xl font-bold cursor-pointer disabled:opacity-40"
+                        aria-label="Turunkan suhu"
+                      >−</button>
+                      <div class="text-center">
+                        <p class="text-4xl font-black font-mono text-white tracking-tight">
+                          {{ currentAcTemp }}°<span class="text-xl text-cyan-400">C</span>
+                        </p>
+                        <p class="text-[11px] font-mono uppercase text-zinc-400 mt-1">
+                          {{ currentAcMode }} • Fan {{ currentAcFan }}
+                        </p>
+                      </div>
+                      <button
+                        @click="sendAcCommand({ power: true, temp: currentAcTemp + 1 })"
+                        :disabled="acBusy || currentAcTemp >= 30"
+                        class="w-12 h-12 rounded-xl bg-white/5 hover:bg-cyan-500/20 border border-white/10 flex items-center justify-center text-white text-xl font-bold cursor-pointer disabled:opacity-40"
+                        aria-label="Naikkan suhu"
+                      >+</button>
+                    </div>
+
+                    <div class="space-y-2">
+                      <p class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Mode</p>
+                      <div class="grid grid-cols-2 gap-2">
+                        <button
+                          v-for="m in acModes"
+                          :key="m.key"
+                          @click="sendAcCommand({ power: true, mode: m.key })"
+                          :disabled="acBusy"
+                          class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                          :class="currentAcMode === m.key && isAcOn
+                            ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                            : 'bg-[#09090b] border-white/10 text-zinc-300 hover:border-white/25'"
+                        >
+                          <Icon :name="m.icon" size="15" />
+                          <span>{{ m.label }}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="space-y-2">
+                      <p class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Fan Speed</p>
+                      <div class="grid grid-cols-2 gap-2">
+                        <button
+                          v-for="f in acFans"
+                          :key="f.key"
+                          @click="sendAcCommand({ power: true, fan: f.key })"
+                          :disabled="acBusy"
+                          class="px-3 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                          :class="currentAcFan === f.key && isAcOn
+                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                            : 'bg-[#09090b] border-white/10 text-zinc-300 hover:border-white/25'"
+                        >{{ f.label }}</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- SECTION: BUTTONS GRID -->
+                <div v-else-if="sec === 'buttons'" class="space-y-3">
+                  <div
+                    v-if="!selectedRemote.buttons?.length"
+                    class="bg-[#141417] border border-white/10 rounded-2xl p-8 text-center text-xs text-zinc-400"
+                  >
+                    Belum ada tombol tersimpan pada remote ini.
+                  </div>
+
+                  <div
+                    v-else
+                    class="grid gap-3"
+                    :style="{ gridTemplateColumns: `repeat(${selectedRemote.columns || 3}, minmax(0, 1fr))` }"
+                  >
+                    <button
+                      v-for="btn in selectedRemote.buttons"
+                      :key="btn.id"
+                      :draggable="editLayoutMode"
+                      @dragstart.stop="dragBtnId = btn.id"
+                      @dragover.prevent.stop="editLayoutMode && undefined"
+                      @drop.prevent.stop="onDropButton(btn.id)"
+                      @click="!editLayoutMode && handlePressButton(btn)"
+                      :disabled="Boolean(pressingButtonId) && !editLayoutMode"
+                      class="relative p-4 rounded-2xl border text-left transition-all active:scale-[0.98] disabled:opacity-60 flex flex-col justify-between gap-3 min-h-[104px]"
+                      :class="[
+                        buttonColorClasses(btn.color),
+                        btn.span === 2 ? 'col-span-2' : '',
+                        editLayoutMode ? 'cursor-grab border-dashed border-cyan-400/40' : 'cursor-pointer',
+                        dragBtnId === btn.id ? 'opacity-50' : '',
+                        selectedRemote.state?.last_button_id === btn.id ? 'ring-1 ring-cyan-400/60' : '',
+                        getButtonBadge(selectedRemote, btn)?.active ? 'ring-1 ring-emerald-400/60' : '',
+                      ]"
+                    >
+                      <div class="flex items-start justify-between gap-2">
+                        <span class="text-2xl leading-none">{{ btn.icon || '🔘' }}</span>
+                        <div class="flex items-center gap-1">
+                          <span
+                            v-if="getButtonBadge(selectedRemote, btn)"
+                            class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded-full"
+                            :class="getButtonBadge(selectedRemote, btn)?.active
+                              ? 'bg-emerald-500 text-zinc-950'
+                              : 'bg-white/10 text-zinc-300'"
+                          >
+                            {{ getButtonBadge(selectedRemote, btn)?.text }}
+                          </span>
+                          <span
+                            class="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border"
+                            :class="kindBadgeClass(btn.kind)"
+                          >{{ btn.kind }}</span>
+                        </div>
+                      </div>
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-sm font-bold leading-snug truncate">{{ btn.label }}</span>
+                        <Icon
+                          v-if="pressingButtonId === btn.id"
+                          name="carbon:renew"
+                          size="14"
+                          class="animate-spin shrink-0 text-cyan-300"
+                        />
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- SECTION: HISTORY -->
+                <div v-else-if="sec === 'history'" class="bg-[#141417] border border-white/10 rounded-2xl p-4 space-y-2.5">
+                  <p class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Riwayat Terakhir</p>
+                  <div class="flex flex-wrap gap-2">
+                    <div
+                      v-for="(h, idx) in selectedRemote.state.history.slice(0, 8)"
+                      :key="idx"
+                      class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#09090b] border border-white/10 text-[11px] font-mono text-zinc-300"
+                    >
+                      <span>{{ h.icon || '•' }}</span>
+                      <span>{{ h.label }}</span>
+                      <span v-if="h.source === 'sync'" class="text-amber-400">(sync)</span>
+                      <span class="text-zinc-500">{{ formatTime(h.at) }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
           </template>
         </template>
       </div>

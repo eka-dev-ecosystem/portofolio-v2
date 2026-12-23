@@ -73,15 +73,34 @@ export const exahomeAcMideaSchema = z.object({
 
 export type ExaHomeAcMideaInput = z.infer<typeof exahomeAcMideaSchema>;
 
+export const exahomeAcObjectSchema = z.object({
+  temp: z.coerce.number().int().min(17).max(30),
+  mode: exahomeAcModeEnum,
+  fan: exahomeAcFanEnum,
+});
+
 export const exahomeSyncStateSchema = z.object({
   remote_id: z.string().trim().min(1, "remote_id wajib diisi").max(128),
   power: z.enum(["", "ON", "OFF"]).optional(),
   mode: z.string().trim().max(64).optional(),
   button_id: z.string().trim().max(128).optional(),
+  values: z.record(z.string().max(64), z.string().max(120)).optional(),
+  ac: exahomeAcObjectSchema.optional(),
+  reset_defaults: z.boolean().optional().default(false),
   clear: z.boolean().optional().default(false),
 });
 
 export type ExaHomeSyncStateInput = z.infer<typeof exahomeSyncStateSchema>;
+
+export const exahomeLayoutSectionEnum = z.enum(["status", "ac", "buttons", "history"]);
+
+export const exahomeLayoutSchema = z.object({
+  remote_id: z.string().trim().min(1, "remote_id wajib diisi").max(128),
+  layout: z.array(exahomeLayoutSectionEnum).max(8).optional(),
+  button_order: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
+});
+
+export type ExaHomeLayoutInput = z.infer<typeof exahomeLayoutSchema>;
 
 export const exahomeDeviceTestSchema = z.object({
   device_id: z.string().trim().min(1, "device_id wajib diisi").max(128),

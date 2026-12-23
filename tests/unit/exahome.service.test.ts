@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   exahomeAcMideaSchema,
   exahomeConfigUpsertSchema,
+  exahomeLayoutSchema,
   exahomeLogsQuerySchema,
   exahomePressButtonSchema,
   exahomeSyncStateSchema,
@@ -12,6 +13,7 @@ import {
   encryptExaHomeSecret,
   maskExaHomeSecret,
   normalizeExaHomeUrl,
+  parseSseEventsChunk,
 } from "~~/server/services/exahome.service";
 
 describe("ExaHome Service - URL, Masking & Crypto Utilities", () => {
@@ -136,5 +138,45 @@ describe("ExaHome - Zod Validation Schemas", () => {
     if (ok.success) expect(ok.data.limit).toBe(60);
 
     expect(exahomeLogsQuerySchema.safeParse({ limit: 500 }).success).toBe(false);
+  });
+
+  it("validates real-state sync values, AC override, reset_defaults, and drag-drop layout", () => {
+    const syncOk = exahomeSyncStateSchema.safeParse({
+      remote_id: "rem_ac",
+      values: { ai: "ON", led: "OFF", color: "Merah" },
+      ac: { temp: "23", mode: "cool", fan: "low" },
+      reset_defaults: false,
+    });
+    expect(syncOk.success).toBe(true);
+    if (syncOk.success) expect(syncOk.data.ac?.temp).toBe(23);
+
+    expect(
+      exahomeSyncStateSchema.safeParse({ remote_id: "rem_ac", reset_defaults: true }).success
+    ).toBe(true);
+
+    expect(
+      exahomeLayoutSchema.safeParse({
+        remote_id: "rem_ac",
+        layout: ["ac", "status", "buttons", "history"],
+        button_order: ["btn_1", "btn_2"],
+      }).success
+    ).toBe(true);
+
+    expect(
+      exahomeLayoutSchema.safeParse({
+        remote_id: "rem_ac",
+        layout: ["invalid_section"],
+      }).success
+    ).toBe(false);
+  });
+
+  it("parses chunked SSE event frames cleanly including partial trailing chunks", () => {
+    const res1 = parseSseEventsChunk('data: {"event":"snapshot"}\n\n: keep-alive\n\ndata: {"event":"rem');
+    expect(res1.events).toEqual(['{"event":"snapshot"}']);
+    expect(res1.rest).toBe('data: {"event":"rem');
+
+    const res2 = parseSseEventsChunk(`${res1.rest}ote_state"}\n\n`);
+    expect(res2.events).toEqual(['{"event":"remote_state"}']);
+    expect(res2.rest).toBe("");
   });
 });

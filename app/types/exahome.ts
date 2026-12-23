@@ -39,6 +39,8 @@ export interface ExaHomeDevice {
 
 export type ExaHomeButtonKind = 'ir' | 'rf' | 'dp' | 'macro'
 export type ExaHomeButtonColor = 'default' | 'red' | 'green' | 'blue' | 'amber' | 'purple'
+export type ExaHomeButtonStateType = 'none' | 'toggle' | 'cycle' | 'value' | 'step'
+export type ExaHomeLayoutSection = 'status' | 'ac' | 'buttons' | 'history'
 
 export interface ExaHomeRemoteButton {
   id: string
@@ -50,6 +52,17 @@ export interface ExaHomeRemoteButton {
   dp_value: string
   state_power: '' | 'ON' | 'OFF' | 'TOGGLE'
   state_mode: string
+  state_type?: ExaHomeButtonStateType
+  state_key?: string
+  state_label?: string
+  state_value?: string
+  state_default?: string
+  state_options?: string[]
+  state_min?: number
+  state_max?: number
+  state_step?: number
+  state_unit?: string
+  span?: number
   notes: string
 }
 
@@ -75,6 +88,7 @@ export interface ExaHomeRemoteState {
   power: '' | 'ON' | 'OFF'
   mode: string
   ac?: ExaHomeAcState
+  values?: Record<string, string>
   updated_at: string
   source: '' | 'press' | 'sync'
   history: ExaHomeHistoryEntry[]
@@ -89,8 +103,16 @@ export interface ExaHomeRemote {
   ac_protocol: '' | 'midea'
   notes: string
   buttons: ExaHomeRemoteButton[]
+  layout?: ExaHomeLayoutSection[]
   state: ExaHomeRemoteState
   created_at: string
+}
+
+export interface ExaHomeStateEvent {
+  event: 'snapshot' | 'remote_state' | 'remotes_changed' | 'devices_changed'
+  remote_id?: string | null
+  ts: string
+  state: ExaHomeHomeState
 }
 
 export interface ExaHomeHomeState {

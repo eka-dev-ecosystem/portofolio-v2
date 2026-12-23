@@ -4,6 +4,7 @@ import type {
   ExaHomeAcMideaInput,
   ExaHomeConfigUpsertInput,
   ExaHomeDeviceTestInput,
+  ExaHomeLayoutInput,
   ExaHomeLogsQueryInput,
   ExaHomePressButtonInput,
   ExaHomeSyncStateInput,
@@ -545,6 +546,24 @@ export async function controlExaHomeMideaAc(
   );
 }
 
+export function parseSseEventsChunk(
+  rawBuffer: string
+): { events: string[]; rest: string } {
+  const blocks = rawBuffer.split("\n\n");
+  const rest = blocks.pop() ?? "";
+  const events: string[] = [];
+  for (const block of blocks) {
+    const dataLines = block
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart());
+    if (dataLines.length > 0) {
+      events.push(dataLines.join("\n"));
+    }
+  }
+  return { events, rest };
+}
+
 export async function syncExaHomeRemoteState(
   userId: string,
   input: ExaHomeSyncStateInput
@@ -560,10 +579,57 @@ export async function syncExaHomeRemoteState(
         power: input.power,
         mode: input.mode,
         button_id: input.button_id,
+        values: input.values,
+        ac: input.ac,
+        reset_defaults: input.reset_defaults,
         clear: input.clear,
       },
     }
   );
+}
+
+export async function updateExaHomeRemoteLayout(
+  userId: string,
+  input: ExaHomeLayoutInput
+) {
+  const creds = await resolveExaHomeCredentials(userId);
+  ensureConfigured(creds);
+  return proxyExaHome(
+    creds,
+    `/api/v1/remotes/${encodeURIComponent(input.remote_id)}/layout`,
+    {
+      method: "PUT",
+      body: {
+        layout: input.layout,
+        button_order: input.button_order,
+      },
+    }
+  );
+}
+
+export async function openExaHomeEventStream(
+  userId: string,
+  signal: AbortSignal
+): Promise<Response> {
+  const creds = await resolveExaHomeCredentials(userId);
+  ensureConfigured(creds);
+  const response = await fetch(`${creds.baseUrl}/api/v1/events`, {
+    method: "GET",
+    headers: {
+      Accept: "text/event-stream",
+      Authorization: `Bearer ${creds.secret}`,
+      "User-Agent": "EkaDev-Portfolio-v2/ExaHome-SSE-Bridge",
+    },
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    throw new HttpError(
+      response.status || 502,
+      response.status === 401 ? "EXAHOME_UNAUTHORIZED" : "EXAHOME_SSE_FAILED",
+      `Gagal membuka realtime stream ExaHome (HTTP ${response.status}).`
+    );
+  }
+  return response;
 }
 
 export async function testExaHomeDevice(
