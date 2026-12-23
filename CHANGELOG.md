@@ -1,3 +1,10 @@
+# [1.24.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.23.1...v1.24.0) (2026-12-23)
+
+
+### Features
+
+* **exahome:** add realtime SSE sync, per-button real state tracking, and drag-drop layout ([90ba6d9](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/90ba6d9ef1ec08ea7cf4e7a10df943261bfd059f))
+
 ## [1.23.1](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.23.0...v1.23.1) (2026-12-22)
 
 
