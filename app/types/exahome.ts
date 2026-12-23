@@ -38,6 +38,7 @@ export interface ExaHomeDevice {
 }
 
 export type ExaHomeButtonKind = 'ir' | 'rf' | 'dp' | 'macro'
+export type ExaHomeSignalMode = '' | 'pure' | 'per_state' | 'protocol'
 export type ExaHomeButtonColor = 'default' | 'red' | 'green' | 'blue' | 'amber' | 'purple'
 export type ExaHomeButtonStateType = 'none' | 'toggle' | 'cycle' | 'value' | 'step'
 export type ExaHomeLayoutSection = 'status' | 'ac' | 'buttons' | 'history'
@@ -48,6 +49,7 @@ export interface ExaHomeRemoteButton {
   icon: string
   color: ExaHomeButtonColor
   kind: ExaHomeButtonKind
+  signal_mode?: ExaHomeSignalMode
   dp_id: string
   dp_value: string
   state_power: '' | 'ON' | 'OFF' | 'TOGGLE'
@@ -104,9 +106,10 @@ export interface ExaHomeRemote {
   icon: string
   device_id: string
   columns: number
-  ac_protocol: '' | 'midea'
+  ac_protocol: string
   notes: string
   buttons: ExaHomeRemoteButton[]
+  state_codes?: Record<string, Record<string, string>>
   layout?: ExaHomeLayoutSection[]
   state: ExaHomeRemoteState
   created_at: string

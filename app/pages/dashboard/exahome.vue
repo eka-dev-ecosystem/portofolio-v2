@@ -343,32 +343,82 @@ const resolveRemoteStateValue = (rem: ExaHomeRemote, key: string): string => {
   }
   const entry = Object.entries(vals).find(([k, v]) => k.toLowerCase() === norm && v.trim() !== '')
   if (entry) return entry[1].trim()
-  if (norm === 'temp' && rem.ac_protocol === 'midea' && rem.state?.ac?.temp) {
+  if (norm === 'temp' && Boolean(rem.ac_protocol) && rem.state?.ac?.temp) {
     return String(rem.state.ac.temp)
   }
   const owner = rem.buttons.find((b) => (b.state_key || '').toLowerCase() === norm && b.state_default)
   return owner?.state_default?.trim() || 'OFF'
 }
 
+const getRecordedNumericSlots = (rem: ExaHomeRemote, stateKey: string): number[] => {
+  if (!stateKey || !rem.state_codes) return []
+  const entry = Object.entries(rem.state_codes).find(([k]) => k.toLowerCase() === stateKey.toLowerCase())
+  if (!entry) return []
+  const nums = Object.entries(entry[1])
+    .filter(([, code]) => Boolean(code && code.trim()))
+    .map(([vk]) => Number.parseInt(vk.trim(), 10))
+    .filter((n) => Number.isFinite(n))
+  return Array.from(new Set(nums)).sort((a, b) => a - b)
+}
+
+const getEffectiveSignalMode = (rem: ExaHomeRemote, b: ExaHomeRemoteButton): 'pure' | 'per_state' | 'protocol' => {
+  if (b.kind !== 'ir' && b.kind !== 'rf') return 'pure'
+  const explicit = (b.signal_mode || '').trim().toLowerCase()
+  if (explicit === 'pure' || explicit === 'per_state') return explicit
+  const key = ((b.state_key || '').toLowerCase() === 'power' || (!(b.state_key || '').trim() && ['ON', 'OFF', 'TOGGLE'].includes(b.state_power)))
+    ? 'power'
+    : (b.state_key || '').trim().toLowerCase()
+  const isProtoCapable = Boolean(rem.ac_protocol) && b.kind === 'ir' && ['power', 'temp', 'mode', 'fan'].includes(key)
+  if (explicit === 'protocol') return isProtoCapable ? 'protocol' : 'pure'
+  if (key && rem.state_codes && Object.entries(rem.state_codes).some(([k, m]) => k.toLowerCase() === key && Object.values(m).some((c) => c && c.trim()))) {
+    return 'per_state'
+  }
+  return isProtoCapable ? 'protocol' : 'pure'
+}
+
 const getButtonGuard = (rem: ExaHomeRemote, b: ExaHomeRemoteButton) => {
   const reqKey = (b.require_state_key || '').trim()
-  if (b.require_state_always || !reqKey) {
-    return { disabled: false, badgeText: '', reason: '' }
+  if (!b.require_state_always && reqKey) {
+    const expected = (b.require_state_value || 'ON').trim()
+    const current = resolveRemoteStateValue(rem, reqKey)
+    if (current.toLowerCase() !== expected.toLowerCase()) {
+      const keyLabel =
+        reqKey.toLowerCase() === 'power'
+          ? 'Power'
+          : rem.buttons.find((x) => (x.state_key || '').toLowerCase() === reqKey.toLowerCase())?.state_label || reqKey
+      return {
+        disabled: true,
+        badgeText: `🔒 ${keyLabel} ${expected}`,
+        reason: `Butuh ${keyLabel} = ${expected} (saat ini: ${current})`,
+      }
+    }
   }
-  const expected = (b.require_state_value || 'ON').trim()
-  const current = resolveRemoteStateValue(rem, reqKey)
-  if (current.toLowerCase() === expected.toLowerCase()) {
-    return { disabled: false, badgeText: '', reason: '' }
+  if (getEffectiveSignalMode(rem, b) === 'per_state' && b.state_type === 'step' && b.state_key) {
+    const slots = getRecordedNumericSlots(rem, b.state_key)
+    if (slots.length > 0) {
+      const minSlot = slots[0]!
+      const maxSlot = slots[slots.length - 1]!
+      const rawCur = Number.parseInt(resolveRemoteStateValue(rem, b.state_key), 10)
+      const cur = Number.isFinite(rawCur) ? rawCur : minSlot
+      const step = b.state_step || 1
+      const unit = b.state_unit || ''
+      if (step > 0 && cur >= maxSlot) {
+        return {
+          disabled: true,
+          badgeText: `Mentok ${maxSlot}${unit}`,
+          reason: `Sudah di batas maksimum slot terekam (${minSlot}–${maxSlot}${unit})`,
+        }
+      }
+      if (step < 0 && cur <= minSlot) {
+        return {
+          disabled: true,
+          badgeText: `Mentok ${minSlot}${unit}`,
+          reason: `Sudah di batas minimum slot terekam (${minSlot}–${maxSlot}${unit})`,
+        }
+      }
+    }
   }
-  const keyLabel =
-    reqKey.toLowerCase() === 'power'
-      ? 'Power'
-      : rem.buttons.find((x) => (x.state_key || '').toLowerCase() === reqKey.toLowerCase())?.state_label || reqKey
-  return {
-    disabled: true,
-    badgeText: `🔒 ${keyLabel} ${expected}`,
-    reason: `Butuh ${keyLabel} = ${expected} (saat ini: ${current})`,
-  }
+  return { disabled: false, badgeText: '', reason: '' }
 }
 
 const handlePressButton = async (btn: ExaHomeRemoteButton) => {
@@ -471,7 +521,7 @@ const getTrackedIndicators = (rem: ExaHomeRemote): TrackedIndicator[] => {
       const rawVal =
         b.state_key === 'power'
           ? rem.state?.power || vals.power || b.state_default || 'OFF'
-          : b.state_key === 'temp' && rem.ac_protocol === 'midea' && rem.state?.ac?.temp
+          : b.state_key === 'temp' && Boolean(rem.ac_protocol) && rem.state?.ac?.temp
             ? String(rem.state.ac.temp)
             : vals[b.state_key] ?? b.state_default ?? ''
       map.set(b.state_key, {
@@ -498,7 +548,7 @@ const getTrackedIndicators = (rem: ExaHomeRemote): TrackedIndicator[] => {
     }
   }
   return Array.from(map.values()).filter(
-    (ind) => ind.key !== 'power' && !(rem.ac_protocol === 'midea' && ['temp', 'mode', 'fan'].includes(ind.key))
+    (ind) => ind.key !== 'power' && !(Boolean(rem.ac_protocol) && ['temp', 'mode', 'fan'].includes(ind.key))
   )
 }
 
@@ -510,7 +560,7 @@ const getButtonBadge = (rem: ExaHomeRemote, b: ExaHomeRemoteButton): { text: str
     b.state_key === 'power'
       ? rem.state?.power || vals.power || b.state_default || 'OFF'
       : vals[b.state_key] ?? ''
-  if (!raw && rem.ac_protocol === 'midea' && rem.state?.ac) {
+  if (!raw && Boolean(rem.ac_protocol) && rem.state?.ac) {
     if (b.state_key === 'temp') raw = String(rem.state.ac.temp)
     else if (b.state_key === 'mode') raw = rem.state.ac.mode
     else if (b.state_key === 'fan') raw = rem.state.ac.fan
@@ -557,7 +607,7 @@ const openSyncPanel = () => {
   const rem = selectedRemote.value
   const initVals: Record<string, string> = { ...(rem.state?.values || {}) }
   delete initVals.power
-  if (rem.ac_protocol === 'midea') {
+  if (rem.ac_protocol) {
     delete initVals.temp
     delete initVals.mode
     delete initVals.fan
@@ -579,7 +629,7 @@ const saveFullSync = async () => {
   try {
     const cleanVals: Record<string, string> = { ...syncValues.value }
     delete cleanVals.power
-    if (selectedRemote.value.ac_protocol === 'midea') {
+    if (selectedRemote.value.ac_protocol) {
       delete cleanVals.temp
       delete cleanVals.mode
       delete cleanVals.fan
@@ -588,7 +638,7 @@ const saveFullSync = async () => {
       remote_id: selectedRemote.value.id,
       power: syncPower.value,
       values: cleanVals,
-      ac: selectedRemote.value.ac_protocol === 'midea' ? { ...syncAc } : undefined,
+      ac: selectedRemote.value.ac_protocol ? { ...syncAc } : undefined,
     })
     showSyncPanel.value = false
     toast.showSuccessToast('Status Real Tersinkron', 'Semua perangkat langsung terupdate via Live Sync.')
@@ -1196,7 +1246,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <div v-if="selectedRemote.ac_protocol === 'midea'" class="space-y-2">
+                <div v-if="selectedRemote.ac_protocol" class="space-y-2">
                   <p class="text-[11px] font-mono uppercase text-zinc-400">AC Real ({{ syncAc.temp }}°C • {{ syncAc.mode }} • {{ syncAc.fan }})</p>
                   <div class="flex items-center gap-2">
                     <button
@@ -1398,7 +1448,7 @@ onBeforeUnmount(() => {
                     <div>
                       <div class="flex items-center gap-2">
                         <Icon name="carbon:temperature-celsius" size="20" class="text-cyan-400" />
-                        <h3 class="text-base font-bold text-white">Smart Midea AC Controller</h3>
+                        <h3 class="text-base font-bold text-white">Smart AC Controller ({{ selectedRemote.ac_protocol.toUpperCase() }})</h3>
                       </div>
                       <p class="text-xs text-zinc-400 mt-0.5">Protokol 48-bit presisi ±1°C (17°C – 30°C)</p>
                     </div>
