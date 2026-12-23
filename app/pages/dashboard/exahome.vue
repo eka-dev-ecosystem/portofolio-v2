@@ -542,6 +542,12 @@ const openSyncPanel = () => {
   if (!selectedRemote.value) return
   const rem = selectedRemote.value
   const initVals: Record<string, string> = { ...(rem.state?.values || {}) }
+  delete initVals.power
+  if (rem.ac_protocol === 'midea') {
+    delete initVals.temp
+    delete initVals.mode
+    delete initVals.fan
+  }
   for (const ind of getTrackedIndicators(rem)) {
     if (initVals[ind.key] === undefined) initVals[ind.key] = ind.value || ind.defaultValue || ''
   }
@@ -557,10 +563,17 @@ const saveFullSync = async () => {
   if (!selectedRemote.value) return
   syncBusy.value = true
   try {
+    const cleanVals: Record<string, string> = { ...syncValues.value }
+    delete cleanVals.power
+    if (selectedRemote.value.ac_protocol === 'midea') {
+      delete cleanVals.temp
+      delete cleanVals.mode
+      delete cleanVals.fan
+    }
     await exahome.syncRemoteState({
       remote_id: selectedRemote.value.id,
       power: syncPower.value,
-      values: syncValues.value,
+      values: cleanVals,
       ac: selectedRemote.value.ac_protocol === 'midea' ? { ...syncAc } : undefined,
     })
     showSyncPanel.value = false
