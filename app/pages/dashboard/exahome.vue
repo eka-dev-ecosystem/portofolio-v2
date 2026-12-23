@@ -331,8 +331,53 @@ const handleDeleteConfig = async () => {
   }
 }
 
+const resolveRemoteStateValue = (rem: ExaHomeRemote, key: string): string => {
+  const norm = key.trim().toLowerCase()
+  if (!norm) return ''
+  const vals = rem.state?.values || {}
+  if (norm === 'power') {
+    if (rem.state?.power) return rem.state.power.toUpperCase()
+    if (vals.power?.trim()) return vals.power.trim().toUpperCase()
+    const pwrBtn = rem.buttons.find((b) => (b.state_key || '').toLowerCase() === 'power' && b.state_default)
+    return (pwrBtn?.state_default || 'OFF').toUpperCase()
+  }
+  const entry = Object.entries(vals).find(([k, v]) => k.toLowerCase() === norm && v.trim() !== '')
+  if (entry) return entry[1].trim()
+  if (norm === 'temp' && rem.ac_protocol === 'midea' && rem.state?.ac?.temp) {
+    return String(rem.state.ac.temp)
+  }
+  const owner = rem.buttons.find((b) => (b.state_key || '').toLowerCase() === norm && b.state_default)
+  return owner?.state_default?.trim() || 'OFF'
+}
+
+const getButtonGuard = (rem: ExaHomeRemote, b: ExaHomeRemoteButton) => {
+  const reqKey = (b.require_state_key || '').trim()
+  if (b.require_state_always || !reqKey) {
+    return { disabled: false, badgeText: '', reason: '' }
+  }
+  const expected = (b.require_state_value || 'ON').trim()
+  const current = resolveRemoteStateValue(rem, reqKey)
+  if (current.toLowerCase() === expected.toLowerCase()) {
+    return { disabled: false, badgeText: '', reason: '' }
+  }
+  const keyLabel =
+    reqKey.toLowerCase() === 'power'
+      ? 'Power'
+      : rem.buttons.find((x) => (x.state_key || '').toLowerCase() === reqKey.toLowerCase())?.state_label || reqKey
+  return {
+    disabled: true,
+    badgeText: `🔒 ${keyLabel} ${expected}`,
+    reason: `Butuh ${keyLabel} = ${expected} (saat ini: ${current})`,
+  }
+}
+
 const handlePressButton = async (btn: ExaHomeRemoteButton) => {
   if (!selectedRemote.value) return
+  const guard = getButtonGuard(selectedRemote.value, btn)
+  if (guard.disabled) {
+    toast.showWarningToast(`"${btn.label}" nonaktif`, guard.reason)
+    return
+  }
   pressingButtonId.value = btn.id
   try {
     await exahome.pressButton(selectedRemote.value.id, btn.id)
@@ -1428,20 +1473,27 @@ onBeforeUnmount(() => {
                       @dragover.prevent.stop="editLayoutMode && undefined"
                       @drop.prevent.stop="onDropButton(btn.id)"
                       @click="!editLayoutMode && handlePressButton(btn)"
-                      :disabled="Boolean(pressingButtonId) && !editLayoutMode"
-                      class="relative p-4 rounded-2xl border text-left transition-all active:scale-[0.98] disabled:opacity-60 flex flex-col justify-between gap-3 min-h-[104px]"
+                      :disabled="!editLayoutMode && (Boolean(pressingButtonId) || getButtonGuard(selectedRemote, btn).disabled)"
+                      :title="!editLayoutMode && getButtonGuard(selectedRemote, btn).disabled ? getButtonGuard(selectedRemote, btn).reason : undefined"
+                      class="relative p-4 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 min-h-[104px]"
                       :class="[
                         buttonColorClasses(btn.color),
                         btn.span === 2 ? 'col-span-2' : '',
-                        editLayoutMode ? 'cursor-grab border-dashed border-cyan-400/40' : 'cursor-pointer',
+                        editLayoutMode ? 'cursor-grab border-dashed border-cyan-400/40' : getButtonGuard(selectedRemote, btn).disabled ? 'opacity-45 grayscale-[30%] cursor-not-allowed' : 'cursor-pointer active:scale-[0.98] disabled:opacity-60',
                         dragBtnId === btn.id ? 'opacity-50' : '',
-                        selectedRemote.state?.last_button_id === btn.id ? 'ring-1 ring-cyan-400/60' : '',
-                        getButtonBadge(selectedRemote, btn)?.active ? 'ring-1 ring-emerald-400/60' : '',
+                        !getButtonGuard(selectedRemote, btn).disabled && selectedRemote.state?.last_button_id === btn.id ? 'ring-1 ring-cyan-400/60' : '',
+                        !getButtonGuard(selectedRemote, btn).disabled && getButtonBadge(selectedRemote, btn)?.active ? 'ring-1 ring-emerald-400/60' : '',
                       ]"
                     >
                       <div class="flex items-start justify-between gap-2">
                         <span class="text-2xl leading-none">{{ btn.icon || '🔘' }}</span>
-                        <div class="flex items-center gap-1">
+                        <div class="flex flex-wrap justify-end items-center gap-1">
+                          <span
+                            v-if="!editLayoutMode && getButtonGuard(selectedRemote, btn).disabled"
+                            class="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-zinc-900/80 text-amber-300 border border-amber-400/35"
+                          >
+                            {{ getButtonGuard(selectedRemote, btn).badgeText }}
+                          </span>
                           <span
                             v-if="getButtonBadge(selectedRemote, btn)"
                             class="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded-full"
