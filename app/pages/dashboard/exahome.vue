@@ -506,10 +506,16 @@ const getButtonBadge = (rem: ExaHomeRemote, b: ExaHomeRemoteButton): { text: str
   const stype = b.state_type || 'none'
   if (stype === 'none' || !b.state_key) return null
   const vals = rem.state?.values || {}
-  const raw =
+  let raw =
     b.state_key === 'power'
       ? rem.state?.power || vals.power || b.state_default || 'OFF'
-      : vals[b.state_key] ?? b.state_default ?? ''
+      : vals[b.state_key] ?? ''
+  if (!raw && rem.ac_protocol === 'midea' && rem.state?.ac) {
+    if (b.state_key === 'temp') raw = String(rem.state.ac.temp)
+    else if (b.state_key === 'mode') raw = rem.state.ac.mode
+    else if (b.state_key === 'fan') raw = rem.state.ac.fan
+  }
+  if (!raw) raw = b.state_default ?? ''
   if (stype === 'value') {
     const match = Boolean(b.state_value && raw.toLowerCase() === b.state_value.toLowerCase())
     return match ? { text: 'AKTIF', active: true } : null
@@ -522,7 +528,9 @@ const getButtonBadge = (rem: ExaHomeRemote, b: ExaHomeRemoteButton): { text: str
     const num = raw || b.state_default || String(b.state_min ?? 0)
     return { text: `${num}${b.state_unit || ''}`, active: false }
   }
-  return raw ? { text: raw, active: raw.toUpperCase() !== 'OFF' } : null
+  const matchedOpt = (b.state_options || []).find((o) => o.toLowerCase() === raw.toLowerCase())
+  const display = matchedOpt || raw
+  return display ? { text: display, active: display.toUpperCase() !== 'OFF' } : null
 }
 
 const colorDotHex = (val: string): string | null => {
