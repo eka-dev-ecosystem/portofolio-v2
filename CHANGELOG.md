@@ -1,3 +1,10 @@
+# [1.26.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.25.1...v1.26.0) (2026-12-23)
+
+
+### Features
+
+* **exahome:** reset volatile button states when selecting Power OFF in sync panel ([3c3eb85](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/3c3eb85f40d599348bdae8227d4c0f792ef5a2da))
+
 ## [1.25.1](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.25.0...v1.25.1) (2026-12-23)
 
 
