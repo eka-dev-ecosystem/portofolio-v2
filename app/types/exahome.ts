@@ -66,6 +66,7 @@ export interface ExaHomeRemoteButton {
   require_state_key?: string
   require_state_value?: string
   require_state_always?: boolean
+  reset_on_power_off?: boolean
   notes: string
 }
 

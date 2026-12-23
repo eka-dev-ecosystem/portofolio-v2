@@ -446,6 +446,7 @@ interface TrackedIndicator {
   defaultValue: string
   options: string[]
   unit: string
+  resetOnPowerOff: boolean
 }
 
 const getRemoteLayout = (rem: ExaHomeRemote): ExaHomeLayoutSection[] => {
@@ -482,13 +483,18 @@ const getTrackedIndicators = (rem: ExaHomeRemote): TrackedIndicator[] => {
         defaultValue: b.state_default || '',
         options: stype === 'value' && b.state_value ? [b.state_value] : [...(b.state_options || [])],
         unit: b.state_unit || '',
+        resetOnPowerOff: Boolean(b.reset_on_power_off),
       })
     } else if (stype === 'value' && b.state_value && !existing.options.includes(b.state_value)) {
       existing.options.push(b.state_value)
+      if (b.reset_on_power_off) existing.resetOnPowerOff = true
     } else if (stype === 'cycle' && b.state_options?.length) {
       for (const opt of b.state_options) {
         if (!existing.options.includes(opt)) existing.options.push(opt)
       }
+      if (b.reset_on_power_off) existing.resetOnPowerOff = true
+    } else if (b.reset_on_power_off) {
+      existing.resetOnPowerOff = true
     }
   }
   return Array.from(map.values()).filter(
@@ -1160,7 +1166,16 @@ onBeforeUnmount(() => {
                       v-for="p in (['ON', 'OFF'] as const)"
                       :key="p"
                       type="button"
-                      @click="syncPower = p"
+                      @click="() => {
+                        syncPower = p
+                        if (p === 'OFF' && selectedRemote) {
+                          for (const ind of getTrackedIndicators(selectedRemote)) {
+                            if (ind.resetOnPowerOff) {
+                              syncValues[ind.key] = ind.defaultValue || 'OFF'
+                            }
+                          }
+                        }
+                      }"
                       class="flex-1 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer"
                       :class="syncPower === p
                         ? p === 'ON'
