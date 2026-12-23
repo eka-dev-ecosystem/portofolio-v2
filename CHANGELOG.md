@@ -1,3 +1,10 @@
+## [1.26.1](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.26.0...v1.26.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **exahome:** preserve option casing and sync Midea AC badge fallbacks ([06649ac](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/06649ac013da9f70c55d65ad83f4ce0acdf997b4))
+
 # [1.26.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.25.1...v1.26.0) (2026-12-23)
 
 
