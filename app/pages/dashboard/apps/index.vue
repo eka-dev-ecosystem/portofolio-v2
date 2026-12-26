@@ -393,11 +393,29 @@
 
     <!-- Recent Sync Activity Section -->
     <div class="bg-[#141417] border border-white/10 rounded-2xl overflow-hidden">
-      <div class="p-6 border-b border-white/10 flex items-center justify-between">
-        <h2 class="text-base font-bold text-white flex items-center gap-2.5">
-          <Icon name="carbon:activity" size="20" class="text-slate-400" />
-          <span>Recent Sync Activity & Logs</span>
-        </h2>
+      <div class="p-6 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center gap-2.5">
+            <Icon name="carbon:activity" size="20" class="text-slate-400" />
+            <span>Recent Sync Activity & Logs</span>
+            <span
+              v-if="hasActiveSyncJobs"
+              class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 animate-pulse"
+            >
+              Auto-refreshing
+            </span>
+          </h2>
+          <p class="text-xs text-white/50 mt-1">
+            Status distinguishes <strong>Synced</strong> (updated), <strong>Up to date</strong> (no newer release), <strong>Skipped</strong> (no assets/filtered), and <strong>Failed</strong>.
+          </p>
+        </div>
+        <button
+          @click="fetchData"
+          class="self-start sm:self-center text-xs text-white/60 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer px-3 py-1.5 rounded-lg hover:bg-white/5 border border-white/10"
+        >
+          <Icon name="carbon:renew" size="14" :class="loading ? 'animate-spin' : ''" />
+          <span>Refresh</span>
+        </button>
       </div>
 
       <div v-if="syncJobs.length === 0" class="p-10 text-center text-xs text-white/50">
@@ -408,30 +426,124 @@
         <div
           v-for="job in syncJobs"
           :key="job.id"
-          class="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.01]"
+          class="p-5 flex flex-col gap-2.5 hover:bg-white/[0.015] transition-colors"
         >
-          <div class="space-y-1.5">
-            <div class="flex items-center gap-2.5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <span
                 :class="[
-                  'px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider',
-                  job.status === 'completed' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : '',
-                  job.status === 'processing' ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30 animate-pulse' : '',
-                  job.status === 'pending' ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30' : '',
-                  job.status === 'failed' ? 'bg-red-500/15 text-red-400 border border-red-500/30' : ''
+                  'inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border',
+                  getJobBadge(job).classes
                 ]"
               >
-                {{ job.status }}
+                <Icon
+                  :name="getJobBadge(job).icon"
+                  size="12"
+                  :class="job.status === 'processing' ? 'animate-spin' : ''"
+                />
+                <span>{{ getJobBadge(job).label }}</span>
               </span>
+
               <span class="text-white font-bold">{{ job.repo_slug }}</span>
               <span class="text-white/40">({{ job.event_type }})</span>
+
+              <!-- Target GitHub tag chip -->
+              <span
+                v-if="getJobTargetTag(job)"
+                class="px-2 py-0.5 rounded bg-white/5 text-white/80 border border-white/10 text-[10px]"
+              >
+                Target: {{ getJobTargetTag(job) }}
+              </span>
+
+              <!-- Resolved App version chip -->
+              <span
+                v-if="job.payload?.resolved_version"
+                :class="[
+                  'px-2 py-0.5 rounded border text-[10px]',
+                  isJobVersionMismatch(job)
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                ]"
+              >
+                App: v{{ job.payload.resolved_version }}
+              </span>
+
+              <!-- Platform pills -->
+              <span
+                v-for="plat in (job.payload?.platforms || [])"
+                :key="plat"
+                class="px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 text-[10px] uppercase"
+              >
+                {{ plat }}
+              </span>
             </div>
-            <p v-if="job.error_message" class="text-red-400 text-xs font-sans">
-              Error: {{ job.error_message }}
-            </p>
+
+            <div class="text-white/40 text-xs shrink-0">
+              {{ formatDate(job.created_at) }}
+            </div>
           </div>
-          <div class="text-white/40 text-xs">
-            {{ formatDate(job.created_at) }}
+
+          <!-- Live polling progress -->
+          <div
+            v-if="job.status === 'processing' && job.payload?.progress"
+            class="flex items-center gap-2 text-cyan-300 text-xs font-sans"
+          >
+            <Icon name="carbon:renew" size="13" class="animate-spin shrink-0" />
+            <span>{{ job.payload.progress }}</span>
+          </div>
+
+          <!-- Summary / Error message (shown once, never duplicated) -->
+          <p
+            v-if="getJobSummary(job)"
+            :class="[
+              'text-xs font-sans leading-relaxed',
+              job.status === 'failed'
+                ? 'text-red-400'
+                : (job.status === 'skipped' || job.payload?.outcome === 'partial_warning')
+                  ? 'text-amber-300'
+                  : 'text-white/60'
+            ]"
+          >
+            {{ getJobSummary(job) }}
+          </p>
+
+          <!-- Skipped releases breakdown + GitHub deep links -->
+          <div
+            v-if="job.payload?.skipped_releases?.length"
+            class="mt-0.5 p-3 rounded-xl bg-amber-500/[0.06] border border-amber-500/20 space-y-2 font-sans"
+          >
+            <div class="space-y-1">
+              <div
+                v-for="skipped in job.payload.skipped_releases"
+                :key="`${job.id}-${skipped.tag}`"
+                class="text-[11px] text-amber-200/90 flex flex-wrap items-center gap-x-2 gap-y-0.5"
+              >
+                <span class="font-mono font-semibold text-amber-300">{{ skipped.tag }}</span>
+                <span class="text-white/40">—</span>
+                <span>{{ formatSkippedReason(skipped) }}</span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3 pt-1 text-[11px]">
+              <a
+                :href="`https://github.com/${job.repo_slug}/releases`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200 underline underline-offset-2"
+              >
+                <span>View Releases</span>
+                <Icon name="carbon:launch" size="11" />
+              </a>
+              <a
+                :href="`https://github.com/${job.repo_slug}/actions`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200 underline underline-offset-2"
+              >
+                <span>Check CI Actions</span>
+                <Icon name="carbon:launch" size="11" />
+              </a>
+            </div>
           </div>
         </div>
       </div>
@@ -1162,7 +1274,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, onUnmounted } from "vue";
 import { useToastCustom } from "~/composables/useToastCustom";
 
 definePageMeta({
@@ -1257,11 +1369,49 @@ const form = ref({
   tag_filter_regex: "",
 });
 
+const hasActiveSyncJobs = computed(() =>
+  syncJobs.value.some((j) => j.status === "pending" || j.status === "processing")
+);
+
+let syncPollTimer: ReturnType<typeof setInterval> | null = null;
+
+const stopSyncPolling = () => {
+  if (syncPollTimer) {
+    clearInterval(syncPollTimer);
+    syncPollTimer = null;
+  }
+};
+
+const refreshSyncJobsOnly = async () => {
+  try {
+    const jobsRes = await $axios.get("/api/v1/admin/apk/jobs?limit=15");
+    syncJobs.value = jobsRes.data?.data || [];
+    if (!hasActiveSyncJobs.value) {
+      stopSyncPolling();
+      await fetchData();
+    }
+  } catch (err) {
+    console.error("Failed to poll sync jobs:", err);
+  }
+};
+
+const ensureSyncPolling = () => {
+  if (hasActiveSyncJobs.value && !syncPollTimer && import.meta.client) {
+    syncPollTimer = setInterval(refreshSyncJobsOnly, 8000);
+  } else if (!hasActiveSyncJobs.value) {
+    stopSyncPolling();
+  }
+};
+
 onMounted(() => {
   if (import.meta.client) {
     webhookUrl.value = `${window.location.origin}/api/v1/webhooks/github`;
   }
   fetchData();
+});
+
+onUnmounted(() => {
+  stopSyncPolling();
 });
 
 const fetchData = async () => {
@@ -1276,12 +1426,99 @@ const fetchData = async () => {
     repositories.value = reposRes.data?.data || [];
     syncJobs.value = jobsRes.data?.data || [];
     apps.value = appsRes.data?.data || [];
+    ensureSyncPolling();
   } catch (err: any) {
     console.error("Failed to load APK dashboard data:", err);
     toast.showErrorToast("Failed to Load Data", "An error occurred while loading repository data");
   } finally {
     loading.value = false;
   }
+};
+
+const getJobBadge = (job: any) => {
+  const outcome = job.payload?.outcome;
+  if (job.status === "completed" && outcome === "partial_warning") {
+    return {
+      label: "PARTIAL",
+      classes: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+      icon: "carbon:warning-alt",
+    };
+  }
+  if (job.status === "completed" && outcome === "up_to_date") {
+    return {
+      label: "UP TO DATE",
+      classes: "bg-slate-500/15 text-slate-300 border-slate-500/30",
+      icon: "carbon:checkmark-outline",
+    };
+  }
+  if (job.status === "completed") {
+    return {
+      label: "SYNCED",
+      classes: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+      icon: "carbon:checkmark-filled",
+    };
+  }
+  if (job.status === "skipped") {
+    return {
+      label: "SKIPPED",
+      classes: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+      icon: "carbon:warning-alt",
+    };
+  }
+  if (job.status === "processing") {
+    return {
+      label: "PROCESSING",
+      classes: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30 animate-pulse",
+      icon: "carbon:renew",
+    };
+  }
+  if (job.status === "pending") {
+    return {
+      label: "PENDING",
+      classes: "bg-blue-500/15 text-blue-400 border-blue-500/30",
+      icon: "carbon:time",
+    };
+  }
+  return {
+    label: "FAILED",
+    classes: "bg-red-500/15 text-red-400 border-red-500/30",
+    icon: "carbon:error-filled",
+  };
+};
+
+const getJobTargetTag = (job: any): string | null => {
+  return job.payload?.target_tag || job.payload?.tag_name || null;
+};
+
+const isJobVersionMismatch = (job: any): boolean => {
+  const target = getJobTargetTag(job);
+  const resolved = job.payload?.resolved_version;
+  if (!target || !resolved) return false;
+  const normTarget = String(target).replace(/^v/i, "").trim().toLowerCase();
+  const normResolved = String(resolved).replace(/^v/i, "").trim().toLowerCase();
+  return !normTarget.endsWith(normResolved) && normTarget !== normResolved;
+};
+
+const getJobSummary = (job: any): string | null => {
+  return job.payload?.summary || job.error_message || null;
+};
+
+const formatSkippedReason = (skipped: any): string => {
+  if (skipped.reason === "no_assets") {
+    return "0 assets on GitHub (CI build may have failed or not uploaded binaries yet)";
+  }
+  if (skipped.reason === "no_matching_assets") {
+    const names = skipped.asset_names?.length ? ` (${skipped.asset_names.join(", ")})` : "";
+    return `${skipped.total_assets || 0} asset(s)${names} did not match asset filter`;
+  }
+  if (skipped.reason === "unknown_platform") {
+    const names = skipped.asset_names?.length ? ` (${skipped.asset_names.join(", ")})` : "";
+    return `Unrecognized target OS platform${names}`;
+  }
+  if (skipped.reason === "tag_filter_mismatch") {
+    return "Filtered out by tag regex";
+  }
+  return skipped.detail || skipped.reason || "Skipped";
 };
 
 const toggleAppStatus = async (app: any) => {

@@ -334,11 +334,32 @@ export async function handleGitHubWebhook(
       }
     }
 
+    // Suppress duplicate jobs (active pending/processing job or paired published/released events)
+    const duplicateJob = await apkRepo.findRecentSyncJobForRelease(
+      client,
+      foundRepo.id,
+      payload.release?.id,
+      payload.release?.tag_name,
+      action
+    );
+    if (duplicateJob) {
+      logger.info(
+        `[apk.service] Duplicate webhook "${action}" ignored for ${repoSlug} (${payload.release?.tag_name}) — job ${duplicateJob.id} already exists.`
+      );
+      return {
+        repo: foundRepo,
+        job: null,
+        ignored: true,
+        reason: `Duplicate webhook (${action}) ignored: release "${payload.release?.tag_name}" already queued (job ${duplicateJob.id})`,
+      };
+    }
+
     // Create sync job
     const createdJob = await apkRepo.createSyncJob(client, foundRepo.id, "webhook", {
       tag_name: payload.release?.tag_name,
       release_id: payload.release?.id,
       assets_count: payload.release?.assets?.length || 0,
+      webhook_action: action,
     });
 
     return { repo: foundRepo, job: createdJob, ignored: false };

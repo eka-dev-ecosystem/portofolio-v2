@@ -118,13 +118,51 @@ export interface ApkAppDetail extends ApkAppModel {
   releases: ApkReleaseModel[];
 }
 
+export type ApkSyncJobStatus = "pending" | "processing" | "completed" | "skipped" | "failed";
+
+export interface ApkSyncSkippedRelease {
+  tag: string;
+  reason: "no_assets" | "no_matching_assets" | "tag_filter_mismatch" | "unknown_platform";
+  total_assets: number;
+  asset_names: string[];
+  detail?: string;
+}
+
+export interface ApkSyncJobPayload {
+  tag_name?: string;
+  release_id?: number;
+  assets_count?: number;
+  webhook_action?: string;
+  initiated_at?: string;
+  outcome?:
+    | "synced"
+    | "up_to_date"
+    | "skipped_no_assets"
+    | "skipped_no_matching_assets"
+    | "skipped_tag_filter"
+    | "skipped_unknown_platform"
+    | "partial_warning"
+    | "failed";
+  summary?: string;
+  progress?: string | null;
+  target_tag?: string | null;
+  resolved_version?: string | null;
+  synced_tags?: string[];
+  already_synced_tags?: string[];
+  skipped_releases?: ApkSyncSkippedRelease[];
+  uploaded_assets?: Array<{ tag: string; filename: string; platform: string }>;
+  platforms?: string[];
+  asset_filter_regex?: string;
+  [key: string]: unknown;
+}
+
 export interface ApkSyncJobModel {
   id: string;
   repo_id: string;
   event_type: string;
-  status: "pending" | "processing" | "completed" | "failed";
+  status: ApkSyncJobStatus;
   error_message: string | null;
-  payload: Record<string, unknown>;
+  payload: ApkSyncJobPayload;
   created_at: string;
   updated_at: string;
 }

@@ -27,6 +27,9 @@ describe("APK Repository Migration & Webhook Handling", () => {
     vi.spyOn(postgresDb, "withTransaction").mockImplementation(async (cb: any) => {
       return await cb(mockClient);
     });
+
+    // Default: no duplicate job found
+    vi.spyOn(apkRepo, "findRecentSyncJobForRelease").mockResolvedValue(null);
   });
 
   describe("updateApkRepositorySchema", () => {
@@ -124,7 +127,11 @@ describe("APK Repository Migration & Webhook Handling", () => {
         mockClient,
         "repo-uuid-1",
         "webhook",
-        expect.objectContaining({ tag_name: "v1.2.0", release_id: 12345 })
+        expect.objectContaining({
+          tag_name: "v1.2.0",
+          release_id: 12345,
+          webhook_action: "published",
+        })
       );
     });
 
@@ -314,6 +321,98 @@ describe("APK Repository Migration & Webhook Handling", () => {
       const result = await handleGitHubWebhook("{}", "dummy", "issues", payload);
       expect(result.ok).toBe(true);
       expect(result.ignored).toBe(true);
+    });
+
+    it("should suppress duplicate released webhook when a recent job already exists for the same release", async () => {
+      const payload = {
+        action: "released",
+        repository: {
+          name: "f-tracker-flutter",
+          full_name: "eka-dev-ecosystem/f-tracker-flutter",
+        },
+        release: {
+          id: 77777,
+          tag_name: "v1.13.1",
+          assets: [],
+        },
+      };
+
+      const rawBody = JSON.stringify(payload);
+      const signature = createSignature(rawBody, rawSecret);
+
+      vi.spyOn(apkRepo, "getRepositoryBySlug").mockResolvedValueOnce({
+        id: "repo-uuid-ftracker",
+        repo_slug: "eka-dev-ecosystem/f-tracker-flutter",
+        webhook_secret: rawSecret,
+      } as any);
+
+      const findDupSpy = vi.spyOn(apkRepo, "findRecentSyncJobForRelease").mockResolvedValueOnce({
+        id: "existing-job-uuid",
+        repo_id: "repo-uuid-ftracker",
+        status: "processing",
+      } as any);
+
+      const createSyncJobSpy = vi.spyOn(apkRepo, "createSyncJob");
+
+      const result = await handleGitHubWebhook(rawBody, signature, "release", payload);
+
+      expect(result.ok).toBe(true);
+      expect(result.ignored).toBe(true);
+      expect(result.reason).toContain("Duplicate webhook (released) ignored");
+      expect(findDupSpy).toHaveBeenCalledWith(
+        mockClient,
+        "repo-uuid-ftracker",
+        77777,
+        "v1.13.1",
+        "released"
+      );
+      expect(createSyncJobSpy).not.toHaveBeenCalled();
+    });
+
+    it("should still process edited webhook with assets when no active duplicate job exists", async () => {
+      const payload = {
+        action: "edited",
+        repository: {
+          name: "f-tracker-flutter",
+          full_name: "eka-dev-ecosystem/f-tracker-flutter",
+        },
+        release: {
+          id: 77777,
+          tag_name: "v1.13.1",
+          assets: [{ name: "f-tracker-mobile-v1.13.1-69.apk" }],
+        },
+      };
+
+      const rawBody = JSON.stringify(payload);
+      const signature = createSignature(rawBody, rawSecret);
+
+      vi.spyOn(apkRepo, "getRepositoryBySlug").mockResolvedValueOnce({
+        id: "repo-uuid-ftracker",
+        repo_slug: "eka-dev-ecosystem/f-tracker-flutter",
+        webhook_secret: rawSecret,
+      } as any);
+
+      const createSyncJobSpy = vi.spyOn(apkRepo, "createSyncJob").mockResolvedValueOnce({
+        id: "job-uuid-edited",
+        repo_id: "repo-uuid-ftracker",
+        status: "pending",
+      } as any);
+
+      const result = await handleGitHubWebhook(rawBody, signature, "release", payload);
+
+      expect(result.ok).toBe(true);
+      expect(result.job_id).toBe("job-uuid-edited");
+      expect(createSyncJobSpy).toHaveBeenCalledWith(
+        mockClient,
+        "repo-uuid-ftracker",
+        "webhook",
+        expect.objectContaining({
+          tag_name: "v1.13.1",
+          release_id: 77777,
+          assets_count: 1,
+          webhook_action: "edited",
+        })
+      );
     });
   });
 });

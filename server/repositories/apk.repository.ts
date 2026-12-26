@@ -6,6 +6,7 @@ import type {
   ApkReleaseModel,
   ApkRepositoryModel,
   ApkSyncJobModel,
+  ApkSyncJobStatus,
   CreateApkRepositoryInput,
   UpdateApkRepositoryInput,
 } from "~~/server/model/apk.model";
@@ -561,10 +562,46 @@ export const createSyncJob = async (
   return res.rows[0];
 };
 
+export const findRecentSyncJobForRelease = async (
+  client: PoolClient,
+  repoId: string,
+  releaseId?: number | null,
+  tagName?: string | null,
+  action?: string
+): Promise<ApkSyncJobModel | null> => {
+  if (!releaseId && !tagName) return null;
+
+  // Suppress duplicate if:
+  // 1. An active (pending/processing) job for the same release already exists, OR
+  // 2. GitHub's paired "released" event arrives right after "published" (within 60s)
+  const sql = `
+    SELECT *
+    FROM apk_sync_jobs
+    WHERE repo_id = $1
+      AND (
+        ($2::text IS NOT NULL AND payload->>'release_id' = $2::text)
+        OR ($3::text IS NOT NULL AND payload->>'tag_name' = $3::text)
+      )
+      AND (
+        status IN ('pending', 'processing')
+        OR ($4 = 'released' AND created_at > NOW() - INTERVAL '60 seconds')
+      )
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+  const res = await client.query<ApkSyncJobModel>(sql, [
+    repoId,
+    releaseId != null ? String(releaseId) : null,
+    tagName || null,
+    action || "",
+  ]);
+  return res.rows[0] || null;
+};
+
 export const updateSyncJobStatus = async (
   client: PoolClient,
   id: string,
-  status: "pending" | "processing" | "completed" | "failed",
+  status: ApkSyncJobStatus,
   errorMessage?: string | null
 ): Promise<void> => {
   const sql = `
