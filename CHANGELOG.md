@@ -1,3 +1,10 @@
+# [1.28.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.27.0...v1.28.0) (2026-12-26)
+
+
+### Features
+
+* **apk:** improve sync activity clarity, skipped status UI, and webhook deduplication ([81792a2](https://github.com/eka-dev-ecosystem/portofolio-v2/commit/81792a2d4bcfc7ed291b41e7c5fdc10a6ecd4a2c))
+
 # [1.27.0](https://github.com/eka-dev-ecosystem/portofolio-v2/compare/v1.26.1...v1.27.0) (2026-12-23)
 
 
